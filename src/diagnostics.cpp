@@ -124,6 +124,9 @@ void DiagnosticService::RecordExit(ExitReason reason, DWORD exceptionCode) {
         case ExitReason::InitializationFailed:
             Log(L"Session ended because initialization failed.");
             break;
+        case ExitReason::MessageLoopFailed:
+            Log(L"Session ended because the window message loop failed.");
+            break;
         default:
             Log(L"Session ended without a graceful completion marker.");
             break;

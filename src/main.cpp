@@ -33,10 +33,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
         // process after a later unexpected termination.
         ConfigureApplicationRecovery(initialized && config.autoRecover);
         result = initialized ? app.Run() : 1;
-        if (result == 0) {
-            diagnostics.RecordExit(app.ExitReasonOnClose());
-        } else if (!initialized) {
+        if (!initialized) {
             diagnostics.RecordExit(ExitReason::InitializationFailed);
+        } else if (app.ExitReasonOnClose() != ExitReason::SystemSessionEnd) {
+            // The end-session handler has already written its exit record.
+            diagnostics.RecordExit(app.ExitReasonOnClose());
         }
     }
 

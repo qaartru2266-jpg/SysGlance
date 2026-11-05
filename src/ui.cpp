@@ -252,9 +252,16 @@ void AppUi::CreateTextFormat() {
 
 int AppUi::Run() {
     MSG message{};
-    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+    BOOL status = 0;
+    while ((status = GetMessageW(&message, nullptr, 0, 0)) > 0) {
         TranslateMessage(&message);
         DispatchMessageW(&message);
+    }
+    if (status == -1) {
+        const DWORD error = GetLastError();
+        exitReason_ = ExitReason::MessageLoopFailed;
+        diagnostics_.Log((L"GetMessageW failed; Win32 error=" + std::to_wstring(error)).c_str());
+        return 1;
     }
     return static_cast<int>(message.wParam);
 }
@@ -264,8 +271,11 @@ ExitReason AppUi::ExitReasonOnClose() const {
 }
 
 bool AppUi::CreateMainWindow() {
-    mainWindow_ = CreateWindowExW(0, kMainClass, L"SysGlance", 0, 0, 0, 0, 0,
-                                  HWND_MESSAGE, nullptr, instance_, this);
+    // A message-only window cannot receive the system broadcasts handled below.
+    // This hidden top-level window stays out of the taskbar and Alt+Tab.
+    mainWindow_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kMainClass,
+                                  L"SysGlance", WS_POPUP, 0, 0, 0, 0,
+                                  nullptr, nullptr, instance_, this);
     if (mainWindow_ == nullptr) {
         return false;
     }
@@ -383,7 +393,7 @@ void AppUi::ApplyHudStyle() {
 }
 
 void AppUi::PositionTaskbarSurface() {
-    if (taskbarWindow_ == nullptr) {
+    if (taskbarWindow_ == nullptr || config_.displayMode != DisplayMode::Taskbar) {
         return;
     }
 
@@ -945,6 +955,9 @@ std::wstring AppUi::RuntimeStatusText() const {
             break;
         case ExitReason::InitializationFailed:
             text += L"初始化失败";
+            break;
+        case ExitReason::MessageLoopFailed:
+            text += L"窗口消息处理失败";
             break;
         default:
             text += L"暂无记录";
@@ -1656,10 +1669,17 @@ LRESULT AppUi::HandleMainMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
             metrics_.RequestRecovery();
             return 0;
         case WM_POWERBROADCAST:
-            if (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND) {
+            if (wParam == PBT_APMSUSPEND) {
+                diagnostics_.Log(L"Windows suspend notification received.");
+            } else if (wParam == PBT_APMRESUMEAUTOMATIC) {
+                // The optional user-activity resume notification can follow this one.
+                diagnostics_.Log(L"Windows resume notification received; requesting metrics recovery.");
                 metrics_.RequestRecovery();
-                PositionHudSurface();
-                EnsureHudTopmost();
+                if (config_.displayMode == DisplayMode::Hud) {
+                    PositionHudSurface();
+                    EnsureHudTopmost();
+                }
+                PositionTaskbarSurface();
             }
             return TRUE;
         case kMetricsReadyMessage:
@@ -1701,8 +1721,11 @@ LRESULT AppUi::HandleMainMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
         case WM_QUERYENDSESSION:
             return TRUE;
         case WM_ENDSESSION:
-            if (wParam) {
+            if (wParam && exitReason_ != ExitReason::SystemSessionEnd) {
                 exitReason_ = ExitReason::SystemSessionEnd;
+                // Windows can terminate us as soon as this handler returns.
+                diagnostics_.RecordExit(exitReason_);
+                exiting_ = true;
                 PostQuitMessage(0);
             }
             return 0;

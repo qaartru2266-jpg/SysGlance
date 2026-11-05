@@ -14,6 +14,7 @@ enum class ExitReason : int {
     UnhandledException = 3,
     SystemSessionEnd = 4,
     InitializationFailed = 5,
+    MessageLoopFailed = 6,
 };
 
 struct RuntimeDiagnostic {
