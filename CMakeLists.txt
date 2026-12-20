@@ -58,6 +58,16 @@ if (BUILD_TESTING)
         UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
     add_test(NAME SysGlanceMathTests COMMAND SysGlanceMathTests)
 
+    add_executable(SysGlanceStartupTests tests/startup_tests.cpp src/config.cpp)
+    target_include_directories(SysGlanceStartupTests PRIVATE src)
+    target_compile_definitions(SysGlanceStartupTests PRIVATE
+        UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+    if (MSVC)
+        target_compile_options(SysGlanceStartupTests PRIVATE /utf-8)
+    endif()
+    target_link_libraries(SysGlanceStartupTests PRIVATE advapi32 shell32)
+    add_test(NAME SysGlanceStartupTests COMMAND SysGlanceStartupTests)
+
     # Requires an interactive Windows desktop. Only creates the test's own HUD.
     option(SYSGLANCE_HUD_WINDOW_TESTS "Run interactive HUD hit testing" OFF)
     if (SYSGLANCE_HUD_WINDOW_TESTS)

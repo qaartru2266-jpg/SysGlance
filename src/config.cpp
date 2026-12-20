@@ -28,6 +28,7 @@ bool WriteBool(const std::wstring& path, const wchar_t* section, const wchar_t* 
 }  // namespace
 
 std::wstring ConfigService::ConfigDirectory() const {
+    if (!directory_.empty()) return directory_;
     return LocalAppData() + L"\\SysGlance";
 }
 
@@ -208,8 +209,10 @@ bool ConfigService::Save(const AppConfig& config) const {
     write(kSectionHud, L"Top", std::to_wstring(config.hudRect.top));
     write(kSectionHud, L"Right", std::to_wstring(config.hudRect.right));
     write(kSectionHud, L"Bottom", std::to_wstring(config.hudRect.bottom));
-    const bool flushed = WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str()) != FALSE;
-    return saved && flushed;
+    // A profile-cache flush returns zero even on success. Check the actual
+    // writes and verify the login preference, not the flush return code.
+    WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
+    return saved && ReadInt(path, kSectionGeneral, L"AutoStart", -1) == (config.autoStart ? 1 : 0);
 }
 
 bool ConfigService::SaveLastGoodHud(const AppConfig& config) const {
@@ -253,32 +256,65 @@ bool ConfigService::LoadLastGoodHud(AppConfig& config) const {
     return true;
 }
 
-bool SetAutoStart(bool enabled) {
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER,
-                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0,
-                      KEY_SET_VALUE, &key) != ERROR_SUCCESS) {
-        return false;
-    }
+namespace {
+constexpr wchar_t kRunPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t kLoginFlag[] = L"--autostart";
 
+std::wstring CurrentAutoStartCommand() {
+    wchar_t executable[MAX_PATH]{};
+    const DWORD length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+    if (!length || length >= MAX_PATH) return {};
+    return AutoStartCommand(executable);
+}
+}  // namespace
+
+std::wstring AutoStartCommand(const std::wstring& executable) {
+    if (executable.empty()) return {};
+    const std::wstring command = L"\"" + executable + L"\" " + kLoginFlag;
+    // The Run key limit includes quotes and arguments.
+    return command.size() <= MAX_PATH ? command : std::wstring{};
+}
+
+bool IsAutoStartLaunch(const wchar_t* arguments) {
+    return arguments && wcscmp(arguments, kLoginFlag) == 0;
+}
+
+AutoStartStatus QueryAutoStart() {
+    wchar_t value[MAX_PATH + 1]{};
+    DWORD bytes = sizeof(value);
+    const LSTATUS status = RegGetValueW(HKEY_CURRENT_USER, kRunPath, L"SysGlance",
+                                        RRF_RT_REG_SZ, nullptr, value, &bytes);
+    if (status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND)
+        return {AutoStartState::Missing};
+    if (status != ERROR_SUCCESS) return {AutoStartState::Error, status};
+    const auto expected = CurrentAutoStartCommand();
+    if (expected.empty()) return {AutoStartState::Error, ERROR_FILENAME_EXCED_RANGE};
+    if (_wcsicmp(value, expected.c_str()) != 0 || bytes != (expected.size() + 1) * sizeof(wchar_t))
+        return {AutoStartState::Different};
+    return {AutoStartState::Current};
+}
+
+AutoStartStatus SetAutoStart(bool enabled) {
+    const auto before = QueryAutoStart();
+    const auto desired = enabled ? AutoStartState::Current : AutoStartState::Missing;
+    if (before.state == desired) return before;
+    if (before.state == AutoStartState::Error &&
+        !(before.error == ERROR_FILENAME_EXCED_RANGE && !enabled)) return before;
+
+    LSTATUS result;
     if (enabled) {
-        wchar_t executable[MAX_PATH]{};
-        const DWORD length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
-        if (length == 0 || length >= MAX_PATH) {
-            RegCloseKey(key);
-            return false;
-        }
-        const std::wstring command = std::wstring(L"\"") + executable + L"\"";
-        const bool success = RegSetValueExW(key, L"SysGlance", 0, REG_SZ,
-                                            reinterpret_cast<const BYTE*>(command.c_str()),
-                                            static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
-        RegCloseKey(key);
-        return success;
+        const auto command = CurrentAutoStartCommand();
+        if (command.empty()) return {AutoStartState::Error, ERROR_FILENAME_EXCED_RANGE};
+        result = RegSetKeyValueW(HKEY_CURRENT_USER, kRunPath, L"SysGlance", REG_SZ,
+                                 command.c_str(), static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
     } else {
-        const LSTATUS status = RegDeleteValueW(key, L"SysGlance");
-        RegCloseKey(key);
-        return status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND;
+        result = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunPath, L"SysGlance");
+        if (result == ERROR_FILE_NOT_FOUND) result = ERROR_SUCCESS;
     }
+    if (result != ERROR_SUCCESS) return {AutoStartState::Error, result};
+    const auto after = QueryAutoStart();
+    if (after.state == desired || after.state == AutoStartState::Error) return after;
+    return {AutoStartState::Error, ERROR_INVALID_DATA};
 }
 
 }  // namespace sysglance

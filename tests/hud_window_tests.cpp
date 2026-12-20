@@ -14,7 +14,8 @@ bool ConfigService::SaveLastGoodHud(const AppConfig&) const { return true; }
 bool ConfigService::LoadLastGoodHud(AppConfig&) const { return false; }
 AppConfig ConfigService::RecommendedHud(const AppConfig& c) const { return c; }
 void ConfigService::Normalize(AppConfig&) const {}
-bool SetAutoStart(bool) { return false; }
+AutoStartStatus QueryAutoStart() { return {AutoStartState::Missing}; }
+AutoStartStatus SetAutoStart(bool) { return {AutoStartState::Error, ERROR_ACCESS_DENIED}; }
 bool ConfigureApplicationRecovery(bool) { return false; }
 void DiagnosticService::Log(const wchar_t*) const {}
 void DiagnosticService::RecordExit(ExitReason, DWORD) {}

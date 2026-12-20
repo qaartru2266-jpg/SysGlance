@@ -98,6 +98,7 @@ private:
     std::wstring FormatPercent(double percent, const AppConfig& config) const;
     std::wstring FormatFixedNumber(double value, int width, double maximum) const;
     void UpdateSettingsButtonState();
+    void UpdateAutoStartStatus();
     void OpenDiagnosticLogFolder() const;
     std::wstring RuntimeStatusText() const;
 
@@ -137,6 +138,7 @@ private:
     HWND lockedCheck_ = nullptr;
     HWND clickThroughCheck_ = nullptr;
     HWND autoStartCheck_ = nullptr;
+    HWND autoStartStatus_ = nullptr;
     HWND autoRecoverCheck_ = nullptr;
     HWND runtimeStatusLabel_ = nullptr;
     HWND opacityEdit_ = nullptr;
