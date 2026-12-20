@@ -158,8 +158,7 @@ private:
     bool hudDragging_ = false;
     bool hudLayoutDirty_ = true;
     std::uint64_t hudFeedbackUntil_ = 0;
-    POINT hudDragStartCursor_{};
-    RECT hudDragStartRect_{};
+    POINT hudDragOffset_{};
 
     Microsoft::WRL::ComPtr<ID2D1Factory> d2dFactory_;
     Microsoft::WRL::ComPtr<IDWriteFactory> writeFactory_;

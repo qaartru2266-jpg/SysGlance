@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(SysGlance VERSION 2.0.2 LANGUAGES CXX RC)
+project(SysGlance VERSION 2.0.3 LANGUAGES CXX RC)
 
 include(CTest)
 
@@ -57,6 +57,23 @@ if (BUILD_TESTING)
     target_compile_definitions(SysGlanceMathTests PRIVATE
         UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
     add_test(NAME SysGlanceMathTests COMMAND SysGlanceMathTests)
+
+    # Requires an interactive Windows desktop. Only creates the test's own HUD.
+    option(SYSGLANCE_HUD_WINDOW_TESTS "Run interactive HUD hit testing" OFF)
+    if (SYSGLANCE_HUD_WINDOW_TESTS)
+        add_executable(SysGlanceHudTests tests/hud_window_tests.cpp src/ui.cpp src/metrics.cpp)
+        target_include_directories(SysGlanceHudTests PRIVATE src)
+        target_compile_definitions(SysGlanceHudTests PRIVATE
+            UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00
+            SYSGLANCE_VERSION=L\"${PROJECT_VERSION}\")
+        if (MSVC)
+            target_compile_options(SysGlanceHudTests PRIVATE /utf-8)
+        endif()
+        target_link_libraries(SysGlanceHudTests PRIVATE
+            comdlg32 d2d1 dwrite dwmapi dxgi iphlpapi ole32 pdh shell32 shcore user32 wtsapi32)
+        add_test(NAME SysGlanceHudTests COMMAND SysGlanceHudTests)
+        set_tests_properties(SysGlanceHudTests PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
 endif()
 
 set_target_properties(SysGlance PROPERTIES

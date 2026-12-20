@@ -117,7 +117,7 @@ struct AppConfig {
     // final and does not create a second resident process.
     bool autoRecover = false;
     // Background opacity is independent from the existing text/border opacity.
-    // Zero keeps the default HUD background fully transparent.
+    // Keep the user's percentage separate from the Win32 hit-test alpha.
     int hudBackgroundOpacity = 0;
     int hudOpacity = 90;
     int hudWidthDip = 360;
@@ -130,6 +130,17 @@ struct AppConfig {
 
     RECT hudRect{0, 0, 0, 0};
 };
+
+inline bool HudAcceptsDrag(const AppConfig& config) {
+    return !config.hudLocked && !config.hudClickThrough;
+}
+
+inline BYTE HudBackgroundAlpha(const AppConfig& config) {
+    // An alpha-zero layered pixel never receives WM_NCHITTEST. Only the
+    // draggable background needs the smallest nonzero alpha (1/255).
+    if (config.hudBackgroundOpacity == 0 && HudAcceptsDrag(config)) return 1;
+    return static_cast<BYTE>(MulDiv(config.hudBackgroundOpacity, 255, 100));
+}
 
 inline std::uint64_t SaturatingDelta(std::uint64_t current, std::uint64_t previous) {
     return current >= previous ? current - previous : 0;

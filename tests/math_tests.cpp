@@ -1,7 +1,12 @@
+// CTest runs this executable in Release as well.
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include "common.h"
 
 #include <cassert>
 #include <cmath>
+#include <cstdio>
 
 using namespace sysglance;
 
@@ -12,6 +17,26 @@ int main() {
     assert(!defaults.showNetworkArrows);
     assert(!defaults.autoRecover);
     assert(defaults.hudBackgroundOpacity == 0);
+
+    AppConfig hud{};
+    assert(HudAcceptsDrag(hud));
+    // Alpha zero is a hole in Win32 layered-window hit testing. The visual
+    // workaround must never be saved back as a changed user preference.
+    if (HudBackgroundAlpha(hud) != 1 || hud.hudBackgroundOpacity != 0) {
+        std::fputs("Unlocked zero-opacity HUD must keep a minimal hit surface.\n", stderr);
+        return 1;
+    }
+    hud.hudLocked = true;
+    assert(!HudAcceptsDrag(hud) && HudBackgroundAlpha(hud) == 0);
+    hud.hudLocked = false;
+    hud.hudClickThrough = true;
+    assert(!HudAcceptsDrag(hud) && HudBackgroundAlpha(hud) == 0);
+    hud.hudBackgroundOpacity = 50;
+    assert(HudBackgroundAlpha(hud) == 128);
+    hud.hudClickThrough = false;
+    assert(HudBackgroundAlpha(hud) == 128);
+    hud.hudBackgroundOpacity = 100;
+    assert(HudBackgroundAlpha(hud) == 255);
 
     const std::vector<NetworkInterfaceInfo> connectedNetwork{{1, L"Ethernet", L"", true, true, true}};
     const std::vector<NetworkInterfaceInfo> disconnectedNetwork{{1, L"Ethernet", L"", false, true, false}};

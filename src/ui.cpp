@@ -5,6 +5,7 @@
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <windowsx.h>
 
 #include <cmath>
 #include <cwchar>
@@ -383,7 +384,15 @@ void AppUi::ApplyHudStyle() {
         return;
     }
     const BYTE contentAlpha = static_cast<BYTE>(MulDiv(config_.hudOpacity, 255, 100));
-    const BYTE backgroundAlpha = static_cast<BYTE>(MulDiv(config_.hudBackgroundOpacity, 255, 100));
+    const BYTE backgroundAlpha = HudBackgroundAlpha(config_);
+    // HTTRANSPARENT only continues the hit test within our thread. Pass all
+    // three layered surfaces through to other applications when locked.
+    for (HWND layer : {hudFrameWindow_, hudWindow_, hudBackgroundWindow_}) {
+        const LONG_PTR style = GetWindowLongPtrW(layer, GWL_EXSTYLE);
+        const LONG_PTR updated = HudAcceptsDrag(config_)
+            ? style & ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT) : style | WS_EX_TRANSPARENT;
+        if (updated != style) SetWindowLongPtrW(layer, GWL_EXSTYLE, updated);
+    }
     SetLayeredWindowAttributes(hudFrameWindow_, 0, contentAlpha, LWA_ALPHA);
     SetLayeredWindowAttributes(hudBackgroundWindow_, 0, backgroundAlpha, LWA_ALPHA);
     PositionHudSurface();
@@ -1763,7 +1772,7 @@ LRESULT AppUi::HandleSurfaceMessage(HWND hwnd, UINT message, WPARAM wParam, LPAR
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
         case WM_NCHITTEST:
-            if (hud && !config_.hudLocked && !config_.hudClickThrough) return HTCLIENT;
+            if (hud && HudAcceptsDrag(config_)) return HTCLIENT;
             if (hud) return HTTRANSPARENT;
             return HTCLIENT;
         case WM_LBUTTONDOWN:
@@ -1774,39 +1783,39 @@ LRESULT AppUi::HandleSurfaceMessage(HWND hwnd, UINT message, WPARAM wParam, LPAR
             if (hud) return 0;
             break;
         case WM_RBUTTONDOWN:
-            if (hud && !config_.hudLocked && !config_.hudClickThrough) {
-                GetCursorPos(&hudDragStartCursor_);
-                GetWindowRect(hudFrameWindow_, &hudDragStartRect_);
-                hudDragging_ = true;
+        case WM_RBUTTONDBLCLK:
+            if (hud && HudAcceptsDrag(config_)) {
+                POINT cursor{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+                RECT frame{};
+                if (!ClientToScreen(hwnd, &cursor) || !GetWindowRect(hudFrameWindow_, &frame))
+                    return 0;
                 SetCapture(hwnd);
+                hudDragging_ = GetCapture() == hwnd;
+                hudDragOffset_ = {cursor.x - frame.left, cursor.y - frame.top};
                 return 0;
             }
             break;
         case WM_MOUSEMOVE:
-            if (hud && hudDragging_ && GetCapture() == hwnd) {
-                POINT cursor{};
-                GetCursorPos(&cursor);
-                MoveHudTo(hudDragStartRect_.left + cursor.x - hudDragStartCursor_.x,
-                          hudDragStartRect_.top + cursor.y - hudDragStartCursor_.y);
-                return 0;
-            }
-            break;
         case WM_RBUTTONUP:
-            if (hud && hudDragging_) {
-                hudDragging_ = false;
-                if (GetCapture() == hwnd) {
-                    ReleaseCapture();
+            if (hud && hudDragging_ && GetCapture() == hwnd) {
+                // Use the position from this event, including a quick release
+                // without an intervening move. Captured coordinates can be negative.
+                const bool released = message == WM_RBUTTONUP;
+                if (released || (wParam & MK_RBUTTON)) {
+                    POINT cursor{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+                    if (ClientToScreen(hwnd, &cursor))
+                        MoveHudTo(cursor.x - hudDragOffset_.x, cursor.y - hudDragOffset_.y);
                 }
-                SaveHudPlacement();
+                if (released || !(wParam & MK_RBUTTON)) ReleaseCapture();
                 return 0;
             }
             break;
-        case WM_RBUTTONDBLCLK:
         case WM_CONTEXTMENU:
             if (hud) return 0;
             break;
         case WM_CAPTURECHANGED:
-            if (hudDragging_) {
+            // ReleaseCapture and cancellation both arrive here. Persist once.
+            if (hud && hudDragging_) {
                 hudDragging_ = false;
                 SaveHudPlacement();
             }
