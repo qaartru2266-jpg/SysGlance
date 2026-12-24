@@ -1,23 +1,30 @@
-# SysGlance v2.0.2
+# SysGlance v2.0.3
 
-统一 Windows 与 macOS 的维护更新。
+本次重点修复 Windows 透明 HUD 的右键拖动，并改进登录自启检查、置顶恢复和唤醒处理。macOS 同步版本号，功能与 v2.0.2 一致。
 
 ## 下载
 
-- `SysGlance-v2.0.2-win-x64.zip`：Windows 10 22H2+ 与 Windows 11 的 x64 便携版。
-- `SysGlance-v2.0.2-macos-arm64.zip`：macOS 13+ Apple Silicon 的 ARM64 版本，包含 `SysGlance.app`。
+- **Windows 10 22H2+ 或 Windows 11** 下载 `SysGlance-v2.0.3-win-x64.zip`，完整解压后运行 `SysGlance.exe`。
+- **macOS 13+、Apple Silicon** 下载 `SysGlance-v2.0.3-macos-arm64.zip`，解压后打开 `SysGlance.app`。
 
-## 本次更新
+## Windows 更新
 
-- Windows：新增轻量诊断日志、上次退出状态和可选的异常退出自动恢复；不增加常驻守护进程。
-- Windows 与 macOS：HUD 背景透明度与文字/边框透明度分离，默认背景完全透明。
+- **右键拖动** 即使背景透明度为 0%，也能按住 HUD 的空白区域移动。锁定或开启鼠标穿透时仍保留穿透行为。
+- **登录自启** 设置页分别显示自启偏好和实际登记状态。点击“应用”后会校验启动命令，并修复了配置保存成功却提示失败的问题。
+- **置顶与唤醒** HUD 被遮挡后可恢复层级，避免抢占焦点或改变位置。系统唤醒后会重新初始化采样基线。
+- **诊断** 日志区分直接启动、自启、异常恢复与重复启动，并改进注销、关机时的退出记录。
+
+## 从旧版升级
+
+先从托盘退出旧版，再将 Windows 新版解压到固定目录。需要登录自启时，在新版设置中勾选“开机自动启动”并点击“应用”。若 Windows 已禁用该启动项，还需要在系统的“启动应用”中启用 SysGlance。升级时无需删除原配置。
 
 ## macOS 已知限制
 
-- GPU 指标当前使用安全降级，始终显示 `N/A`；这不会影响 CPU、内存、网络、HUD 或菜单栏摘要。
+- GPU 指标仍显示 `N/A`，不影响 CPU、内存、网络、HUD 或菜单栏摘要。
 - macOS 应用未签名、未 notarize。若 Gatekeeper 阻止首次打开，请在 Finder 中按住 Control 点击 `SysGlance.app`，再选择“打开”。
 
 ## 验证范围
 
-- Windows：CMake Release 构建与 CTest。
-- macOS：Apple Silicon ARM64 上的 XCTest、Release 打包、Info.plist 与 ZIP 内容校验。
+- Windows 预览版在 4K 主屏、200% 缩放下通过了 HUD 窗口测试和右键拖动实测，测试机也已在登录后自动启动。正式版沿用相同的 Windows 源码。
+- 发布前重新构建的 Debug 和 Release 均通过计算与自启测试。此次桌面未满足交互条件，窗口测试自动跳过。混合缩放跨屏拖动和睡眠唤醒仍需更多实机验证。
+- 发布流程在 Windows 上运行 CTest，在 Apple Silicon 上运行 XCTest，并校验 macOS 应用版本与压缩包结构。
