@@ -7,9 +7,22 @@
 using namespace sysglance;
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
+    const bool loginLaunch = IsAutoStartLaunch(commandLine);
+    const bool recoveredLaunch = commandLine && wcscmp(commandLine, L"--sysglance-recovered") == 0;
+    DiagnosticService diagnostics;
+    diagnostics.Log(loginLaunch ? L"Launch v" SYSGLANCE_VERSION L" source=autostart"
+                    : recoveredLaunch ? L"Launch v" SYSGLANCE_VERSION L" source=recovery"
+                                      : L"Launch v" SYSGLANCE_VERSION L" source=direct");
     HANDLE instanceMutex = CreateMutexW(nullptr, TRUE, L"Local\\SysGlance.SingleInstance");
-    if (instanceMutex == nullptr || GetLastError() == ERROR_ALREADY_EXISTS) {
-        if (instanceMutex != nullptr) CloseHandle(instanceMutex);
+    const DWORD mutexError = GetLastError();
+    if (!instanceMutex) {
+        diagnostics.Log((L"Single-instance check failed; Win32 error=" +
+                         std::to_wstring(mutexError)).c_str());
+        return 1;
+    }
+    if (mutexError == ERROR_ALREADY_EXISTS) {
+        diagnostics.Log(L"Launch skipped: instance already running.");
+        CloseHandle(instanceMutex);
         return 0;
     }
 
@@ -18,11 +31,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
 
     ConfigService configService;
     AppConfig config = configService.Load();
-    const bool recoveredLaunch = commandLine != nullptr &&
-                               wcsstr(commandLine, L"--sysglance-recovered") != nullptr;
-    DiagnosticService diagnostics;
     const RuntimeDiagnostic previousRuntime = diagnostics.BeginSession(recoveredLaunch);
     InstallDiagnosticExceptionHandler(&diagnostics);
+    // A portable copy must not silently take ownership of another copy's Run entry.
+    const auto registration = QueryAutoStart();
+    if (registration.state == AutoStartState::Error) {
+        diagnostics.Log((L"Login registration check failed; Win32 error=" +
+                         std::to_wstring(registration.error)).c_str());
+    } else if (config.autoStart && registration.state == AutoStartState::Missing) {
+        diagnostics.Log(L"Login registration missing. Apply settings to repair.");
+    } else if (registration.state == AutoStartState::Different) {
+        diagnostics.Log(L"Login command differs. Apply settings to update.");
+    } else if (!config.autoStart && registration.state == AutoStartState::Current) {
+        diagnostics.Log(L"Login registration present with preference off.");
+    }
 
     int result = 1;
     {

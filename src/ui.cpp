@@ -5,6 +5,7 @@
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <windowsx.h>
 
 #include <cmath>
 #include <cwchar>
@@ -383,7 +384,15 @@ void AppUi::ApplyHudStyle() {
         return;
     }
     const BYTE contentAlpha = static_cast<BYTE>(MulDiv(config_.hudOpacity, 255, 100));
-    const BYTE backgroundAlpha = static_cast<BYTE>(MulDiv(config_.hudBackgroundOpacity, 255, 100));
+    const BYTE backgroundAlpha = HudBackgroundAlpha(config_);
+    // HTTRANSPARENT only continues the hit test within our thread. Pass all
+    // three layered surfaces through to other applications when locked.
+    for (HWND layer : {hudFrameWindow_, hudWindow_, hudBackgroundWindow_}) {
+        const LONG_PTR style = GetWindowLongPtrW(layer, GWL_EXSTYLE);
+        const LONG_PTR updated = HudAcceptsDrag(config_)
+            ? style & ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT) : style | WS_EX_TRANSPARENT;
+        if (updated != style) SetWindowLongPtrW(layer, GWL_EXSTYLE, updated);
+    }
     SetLayeredWindowAttributes(hudFrameWindow_, 0, contentAlpha, LWA_ALPHA);
     SetLayeredWindowAttributes(hudBackgroundWindow_, 0, backgroundAlpha, LWA_ALPHA);
     PositionHudSurface();
@@ -1144,6 +1153,9 @@ void AppUi::BuildSettingsControls(HWND hwnd) {
                                      reinterpret_cast<HMENU>(static_cast<INT_PTR>(kOpenDiagnosticsButtonId)),
                                      nullptr, nullptr);
     SetControlFont(diagnostics);
+    autoStartStatus_ = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE,
+                                     350, 496, 186, 22, hwnd, nullptr, nullptr, nullptr);
+    SetControlFont(autoStartStatus_);
 
     label(L"文字/边框透明度", 24, 530, 150);
     opacityEdit_ = CreateWindowW(L"EDIT", nullptr, WS_CHILD | WS_VISIBLE | WS_BORDER | ES_NUMBER,
@@ -1489,8 +1501,30 @@ void AppUi::ResetSettingsDraft(bool recommended) {
     InvalidateSettingsPreview();
 }
 
+void AppUi::UpdateAutoStartStatus() {
+    if (!autoStartStatus_) return;
+    const auto status = QueryAutoStart();
+    const wchar_t* text = L"自启：读取失败";
+    switch (status.state) {
+        case AutoStartState::Current:
+            text = config_.autoStart ? L"自启：本程序已登记" : L"自启：仍有登记";
+            break;
+        case AutoStartState::Missing:
+            text = config_.autoStart ? L"自启：缺失，点应用修复" : L"自启：未登记";
+            break;
+        case AutoStartState::Different:
+            text = L"自启：命令不符，点应用";
+            break;
+        case AutoStartState::Error:
+            if (status.error == ERROR_FILENAME_EXCED_RANGE) text = L"自启：路径过长";
+            break;
+    }
+    SetWindowTextW(autoStartStatus_, text);
+}
+
 void AppUi::UpdateSettingsButtonState() {
     if (settingsWindow_ == nullptr) return;
+    UpdateAutoStartStatus();
     const AppConfig& draft = settingsDraft_ ? *settingsDraft_ : config_;
     SendMessageW(modeCombo_, CB_SETCURSEL, static_cast<int>(draft.displayMode), 0);
     const int intervalIndex = draft.refreshIntervalMs == 500 ? 0 : draft.refreshIntervalMs == 2000 ? 2 : 1;
@@ -1535,10 +1569,23 @@ void AppUi::ApplySettingsFromControls() {
     ReadSettingsControls(*settingsDraft_);
     const int preset = static_cast<int>(SendMessageW(colorPresetCombo_, CB_GETCURSEL, 0, 0));
     if (preset >= 0) SetHudColorPreset(*settingsDraft_, preset);
+    const bool previousAutoStart = config_.autoStart;
     config_ = *settingsDraft_;
     configService_.Normalize(config_);
+    const auto registration = SetAutoStart(config_.autoStart);
+    const bool autoStartUpdated = registration.state != AutoStartState::Error;
+    if (!autoStartUpdated) {
+        config_.autoStart = previousAutoStart;
+        SendMessageW(autoStartCheck_, BM_SETCHECK, previousAutoStart ? BST_CHECKED : BST_UNCHECKED, 0);
+        diagnostics_.Log((L"Login registration failed; Win32 error=" +
+                          std::to_wstring(registration.error)).c_str());
+    } else {
+        diagnostics_.Log(config_.autoStart ? L"Login registration verified." :
+                                             L"Login registration removed.");
+    }
+    UpdateAutoStartStatus();
     const bool configSaved = configService_.Save(config_);
-    const bool autoStartUpdated = SetAutoStart(config_.autoStart);
+    if (!configSaved) diagnostics_.Log(L"Config save failed after login registration check.");
     const bool autoRecoveryUpdated = ConfigureApplicationRecovery(config_.autoRecover);
     metrics_.SetInterval(config_.refreshIntervalMs);
     metrics_.SetNetworkSelection(config_.selectedNetworkLuid,
@@ -1553,10 +1600,16 @@ void AppUi::ApplySettingsFromControls() {
     if (previewWarning_ != nullptr) {
         if (configSaved && autoStartUpdated && autoRecoveryUpdated) {
             SetWindowTextW(previewWarning_, L"设置已应用并保存。右键拖动 HUD；左键不会触发操作。");
+        } else if (!autoStartUpdated) {
+            SetWindowTextW(previewWarning_, !configSaved
+                ? L"配置保存和自启登记均失败。请查看诊断日志。"
+                : registration.error == ERROR_FILENAME_EXCED_RANGE
+                    ? L"自启命令过长，请将程序移到较短的固定路径后重试。"
+                    : L"自启登记失败，已保留原偏好。请查看诊断日志。");
         } else if (!configSaved) {
             SetWindowTextW(previewWarning_, L"设置已应用，但配置未保存；重启后可能恢复旧设置。");
         } else {
-            SetWindowTextW(previewWarning_, L"设置已保存，但开机自启或异常恢复未更新。可查看诊断日志确认。");
+            SetWindowTextW(previewWarning_, L"设置已保存，但异常退出后自动恢复未更新。");
         }
     }
     InvalidateSettingsPreview();
@@ -1763,7 +1816,7 @@ LRESULT AppUi::HandleSurfaceMessage(HWND hwnd, UINT message, WPARAM wParam, LPAR
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
         case WM_NCHITTEST:
-            if (hud && !config_.hudLocked && !config_.hudClickThrough) return HTCLIENT;
+            if (hud && HudAcceptsDrag(config_)) return HTCLIENT;
             if (hud) return HTTRANSPARENT;
             return HTCLIENT;
         case WM_LBUTTONDOWN:
@@ -1774,39 +1827,39 @@ LRESULT AppUi::HandleSurfaceMessage(HWND hwnd, UINT message, WPARAM wParam, LPAR
             if (hud) return 0;
             break;
         case WM_RBUTTONDOWN:
-            if (hud && !config_.hudLocked && !config_.hudClickThrough) {
-                GetCursorPos(&hudDragStartCursor_);
-                GetWindowRect(hudFrameWindow_, &hudDragStartRect_);
-                hudDragging_ = true;
+        case WM_RBUTTONDBLCLK:
+            if (hud && HudAcceptsDrag(config_)) {
+                POINT cursor{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+                RECT frame{};
+                if (!ClientToScreen(hwnd, &cursor) || !GetWindowRect(hudFrameWindow_, &frame))
+                    return 0;
                 SetCapture(hwnd);
+                hudDragging_ = GetCapture() == hwnd;
+                hudDragOffset_ = {cursor.x - frame.left, cursor.y - frame.top};
                 return 0;
             }
             break;
         case WM_MOUSEMOVE:
-            if (hud && hudDragging_ && GetCapture() == hwnd) {
-                POINT cursor{};
-                GetCursorPos(&cursor);
-                MoveHudTo(hudDragStartRect_.left + cursor.x - hudDragStartCursor_.x,
-                          hudDragStartRect_.top + cursor.y - hudDragStartCursor_.y);
-                return 0;
-            }
-            break;
         case WM_RBUTTONUP:
-            if (hud && hudDragging_) {
-                hudDragging_ = false;
-                if (GetCapture() == hwnd) {
-                    ReleaseCapture();
+            if (hud && hudDragging_ && GetCapture() == hwnd) {
+                // Use the position from this event, including a quick release
+                // without an intervening move. Captured coordinates can be negative.
+                const bool released = message == WM_RBUTTONUP;
+                if (released || (wParam & MK_RBUTTON)) {
+                    POINT cursor{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+                    if (ClientToScreen(hwnd, &cursor))
+                        MoveHudTo(cursor.x - hudDragOffset_.x, cursor.y - hudDragOffset_.y);
                 }
-                SaveHudPlacement();
+                if (released || !(wParam & MK_RBUTTON)) ReleaseCapture();
                 return 0;
             }
             break;
-        case WM_RBUTTONDBLCLK:
         case WM_CONTEXTMENU:
             if (hud) return 0;
             break;
         case WM_CAPTURECHANGED:
-            if (hudDragging_) {
+            // ReleaseCapture and cancellation both arrive here. Persist once.
+            if (hud && hudDragging_) {
                 hudDragging_ = false;
                 SaveHudPlacement();
             }
